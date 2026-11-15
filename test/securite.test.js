@@ -93,7 +93,7 @@ test('🛡️ SUPPRESSION : après DELETE /account, le jeton ne marche plus et n
   const u = await signupUser(app);
   // une autre session du même compte (un autre appareil)
   const autre = (await app.inject({ method: 'POST', url: '/auth/login', payload: { email: u.email, password: u.password } })).json().token;
-  assert.equal((await app.inject({ method: 'DELETE', url: '/account', headers: authed(u.token) })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'DELETE', url: '/account', headers: authed(u.token), payload: { password: u.password } })).statusCode, 200);
   for (const tok of [u.token, autre]) {
     assert.equal((await app.inject({ method: 'PUT', url: '/progress', headers: authed(tok), payload: { xp: 5 } })).statusCode, 401);
     assert.equal((await app.inject({ method: 'POST', url: '/game/result', headers: authed(tok), payload: { result: 'win', mode: 'ai' } })).statusCode, 401);

@@ -4,6 +4,7 @@ import { nouveauDefi, verifierPreuve, schemaPreuve } from '../preuve.js';
 import { limiteRoute, LIMITE_CONNEXION, LIMITE_INSCRIPTION, echecsConnexion, noterEchecConnexion, effacerEchecsConnexion,
   ECHECS_AVANT_PREUVE, ECHECS_AVANT_BLOCAGE } from '../protection.js';
 import { revokeToken } from '../redis.js';
+import { raisonMotDePasseRefuse, schemaPseudo, pseudoParDefaut } from '../motsDePasse.js';
 import { db } from '../db.js';
 
 const credentialsSchema = {
@@ -14,7 +15,7 @@ const credentialsSchema = {
     properties: {
       email:    { type: 'string', format: 'email', maxLength: 254 },
       password: { type: 'string', minLength: 8, maxLength: 200 },
-      username: { type: 'string', minLength: 3, maxLength: 24 },
+      username: schemaPseudo,   // lettres, chiffres, _ . - : jamais de HTML (src/motsDePasse.js)
       otp:      { type: 'string', maxLength: 10 },
       preuve:   schemaPreuve
     }
@@ -39,6 +40,11 @@ export default async function (app) {
     const { email, password, username } = req.body;
     const p = await verifierPreuve(req.body.preuve);
     if (!p.ok) return reply.code(400).send({ error: p.error, preuveRequise: true });
+    // Mot de passe : 10 caractères au moins et pas parmi les plus courants (src/motsDePasse.js).
+    // La connexion, elle, garde l'ancienne règle : un compte déjà créé se connecte toujours.
+    const pseudo = username || pseudoParDefaut(email);
+    const raison = raisonMotDePasseRefuse(password, { email, username: pseudo });
+    if (raison) return reply.code(400).send({ error: raison, motDePasseRefuse: true });
     const hash = await hashPassword(password);
     // Toujours 'player'. Avant, l'inscription avec BOOTSTRAP_ADMIN_EMAIL donnait le
     // rôle admin — à quiconque s'inscrivait le premier avec cette adresse, puisque
@@ -49,7 +55,7 @@ export default async function (app) {
         `INSERT INTO users (email, password_hash, username, role)
          VALUES ($1, $2, $3, 'player')
          RETURNING id, username, email, country, role`,
-        [email.toLowerCase(), hash, username || email.split('@')[0]]
+        [email.toLowerCase(), hash, pseudo]
       );
       const user = rows[0];
       await audit(user.id, 'signup', req);

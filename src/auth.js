@@ -80,8 +80,14 @@ export async function requireAuth(req, reply) {
     return reply.code(401).send({ error: 'session révoquée' });
   }
   const { rows } = await db.query(
-    `SELECT role, totp_enabled FROM users WHERE id = $1 AND deleted_at IS NULL`, [payload.sub]);
+    `SELECT role, totp_enabled, password_changed_at FROM users WHERE id = $1 AND deleted_at IS NULL`, [payload.sub]);
   if (!rows[0]) return reply.code(401).send({ error: 'compte supprimé' });
+  // Mot de passe changé depuis l'émission du jeton : toutes les anciennes sessions tombent
+  // (POST /account/password). iat est en secondes : on compare à la seconde près.
+  const change = rows[0].password_changed_at;
+  if (change && (payload.iat || 0) < Math.floor(new Date(change).getTime() / 1000)) {
+    return reply.code(401).send({ error: 'session expirée : le mot de passe a été changé' });
+  }
   req.user = { ...payload, role: rows[0].role, mfa: !!rows[0].totp_enabled }; // { sub, name, role, jti, mfa }
 }
 

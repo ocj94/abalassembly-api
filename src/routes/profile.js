@@ -1,5 +1,6 @@
 import { requireAuth } from '../auth.js';
 import { db } from '../db.js';
+import { schemaPseudo } from '../motsDePasse.js';
 
 export default async function (app) {
   app.addHook('preHandler', requireAuth);
@@ -20,7 +21,7 @@ export default async function (app) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        username: { type: 'string', minLength: 3, maxLength: 24 },
+        username: schemaPseudo,   // lettres, chiffres, _ . - : jamais de HTML (src/motsDePasse.js)
         country:  { type: 'string', maxLength: 2 },
         bio:      { type: 'string', maxLength: 300 }
       }

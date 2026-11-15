@@ -61,7 +61,8 @@ npm test                                 # applies migrations then runs the suit
 | POST | `/ordo/campagnes` · GET `/ordo/campagnes/:id` · POST `…/etat` | admin + MFA | create, follow, pause or finish a campaign |
 | POST | `/ordo/familles/:famille` · `/ordo/executants/:id/actif` · GET `/ordo/executants` | admin + MFA | the switches: a whole family, one executor |
 | GET | `/account/export` | ✔ | **portability** (JSON export) |
-| DELETE | `/account` | ✔ | **right to erasure** (real purge) |
+| DELETE | `/account` | ✔ | **right to erasure** (real purge); password asked again, plus the MFA code if enabled |
+| POST | `/account/password` | ✔ | change one's password (the old one, plus the MFA code if enabled); ends the other sessions |
 | POST | `/mfa/setup` | ✔ | generate TOTP secret + QR (otpauth) |
 | POST | `/mfa/enable` | ✔ | enable MFA (validates a first code) |
 | POST | `/mfa/disable` | ✔ | disable it (requires a code) |
@@ -72,8 +73,9 @@ npm test                                 # applies migrations then runs the suit
 
 | Route | Method | Auth | Role |
 |---|---|---|---|
-| `/account` | DELETE | ✔ | **right to erasure** (real purge) |
+| `/account` | DELETE | ✔ | **right to erasure** (real purge); password asked again |
 | `/account/export` | GET | ✔ | **portability** (JSON export) |
+| `/account/password` | POST | ✔ | change one's password |
 | `/auth/login` | POST | — | authenticate → JWT |
 | `/auth/logout` | POST | ✔ | revoke the token |
 | `/auth/defi` | GET | — | anti-bot proof-of-work challenge |

@@ -115,3 +115,45 @@ test('/health répond sans authentification', async () => {
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().ok, true);
 });
+
+// ─── Audit de sécurité du 15/11/2026 : mots de passe faibles et pseudos en HTML ───
+
+test('signup : mots de passe faibles refusés (trop court, trop courant, répété, e-mail ou pseudo dedans)', async () => {
+  const email = uniqueEmail('faible');
+  const local = email.split('@')[0];
+  for (const [mdp, mot] of [['12345678', 'court'], ['1234567890', 'courant'], ['azertyuiop', 'courant'], ['MotDePasse1', 'courant'],
+    ['aaaaaaaaaaaa', 'répété'], [local + '-2026!', 'e-mail'], ['Alexandre-Abalone-9', 'pseudo'], ['x'.repeat(129) + 'Y', 'long']]) {
+    const r = await app.inject({ method: 'POST', url: '/auth/signup',
+      payload: { preuve: await preuve(app), email, password: mdp, username: 'Alexandre' } });
+    assert.equal(r.statusCode, 400, mot + ' : ' + mdp.slice(0, 20));
+    if (mdp.length <= 200) assert.equal(r.json().motDePasseRefuse, true, mot);
+  }
+  const ok = await app.inject({ method: 'POST', url: '/auth/signup',
+    payload: { preuve: await preuve(app), email, password: 'Sumito-Pac-Marguerite-2026', username: 'Alexandre' } });
+  assert.equal(ok.statusCode, 200, 'un mot de passe solide passe');
+});
+
+test('pseudos : pas de HTML, ni à l inscription ni dans le profil ; accents permis', async () => {
+  for (const p of ['<img src=x>', 'a"b<c>', 'Bob Dupont', "o'neil", 'ab']) {
+    const r = await app.inject({ method: 'POST', url: '/auth/signup',
+      payload: { preuve: await preuve(app), email: uniqueEmail('pseudo'), password: STRONG_PASSWORD, username: p } });
+    assert.equal(r.statusCode, 400, 'refusé : ' + p);
+  }
+  const { token } = await signupUser(app, { username: 'Éloïse_77' });
+  assert.ok(token, 'accents, chiffres et _ acceptés');
+  const auth = { authorization: 'Bearer ' + token };
+  let r = await app.inject({ method: 'PUT', url: '/profile', headers: auth, payload: { username: '<script>x</script>' } });
+  assert.equal(r.statusCode, 400);
+  r = await app.inject({ method: 'PUT', url: '/profile', headers: auth, payload: { username: 'Bob.le-Sumito' } });
+  assert.equal(r.statusCode, 200);
+  assert.equal((await app.inject({ method: 'GET', url: '/profile', headers: auth })).json().username, 'Bob.le-Sumito');
+});
+
+test('pseudo par défaut : tiré de l e-mail, sans caractère interdit', async () => {
+  const email = 'jean+abalone.' + Date.now() + '@test.abalassembly.local';
+  const r = await app.inject({ method: 'POST', url: '/auth/signup',
+    payload: { preuve: await preuve(app), email, password: STRONG_PASSWORD } });
+  assert.equal(r.statusCode, 200);
+  assert.match(r.json().user.username, /^[\p{L}\p{N}_.-]{3,24}$/u);
+  assert.ok(!r.json().user.username.includes('+'));
+});

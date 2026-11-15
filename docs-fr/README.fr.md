@@ -61,7 +61,8 @@ npm test                                 # applique les migrations puis lance la
 | POST | `/ordo/campagnes` · GET `/ordo/campagnes/:id` · POST `…/etat` | admin + MFA | créer, suivre, mettre en pause ou finir une campagne |
 | POST | `/ordo/familles/:famille` · `/ordo/executants/:id/actif` · GET `/ordo/executants` | admin + MFA | les interrupteurs : une famille entière, un exécutant |
 | GET | `/account/export` | ✔ | **portabilité** (export JSON) |
-| DELETE | `/account` | ✔ | **droit à l'oubli** (purge réelle) |
+| DELETE | `/account` | ✔ | **droit à l'oubli** (purge réelle) ; mot de passe redemandé, et code MFA s'il est actif |
+| POST | `/account/password` | ✔ | changer son mot de passe (l'ancien, et le code MFA s'il est actif) ; coupe les autres sessions |
 | POST | `/mfa/setup` | ✔ | générer secret TOTP + QR (otpauth) |
 | POST | `/mfa/enable` | ✔ | activer la MFA (valide un 1er code) |
 | POST | `/mfa/disable` | ✔ | désactiver (exige un code) |
@@ -72,8 +73,9 @@ npm test                                 # applique les migrations puis lance la
 
 | Route | Méthode | Auth | Rôle |
 |---|---|---|---|
-| `/account` | DELETE | ✔ | **droit à l'oubli** (purge réelle) |
+| `/account` | DELETE | ✔ | **droit à l'oubli** (purge réelle) ; mot de passe redemandé |
 | `/account/export` | GET | ✔ | **portabilité** (export JSON) |
+| `/account/password` | POST | ✔ | changer son mot de passe |
 | `/auth/login` | POST | — | authentifier → JWT |
 | `/auth/logout` | POST | ✔ | révoquer le jeton |
 | `/auth/defi` | GET | — | défi de la preuve de travail anti-robot |

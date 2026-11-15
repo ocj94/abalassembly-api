@@ -19,6 +19,9 @@ Merci d'inclure :
 ## Bonnes pratiques déjà en place
 
 - Mots de passe **argon2id**, jamais en clair
+- Mot de passe à l'inscription et au changement : 10 caractères au moins, et refusé s'il figure parmi les plus courants (liste locale tirée de SecLists, `src/data/mots-de-passe-courants.txt` : aucun mot de passe n'est envoyé ailleurs), s'il répète un seul caractère ou contient le pseudo ou l'adresse e-mail (audit du 15/11/2026). Un compte créé avant se connecte toujours
+- Pseudos limités aux lettres (accents compris), chiffres, `_`, `.` et `-` : jamais de HTML
+- Changer son mot de passe (`POST /account/password`) et supprimer son compte (`DELETE /account`) redemandent le mot de passe, et le code MFA s'il est actif ; un changement coupe toutes les autres sessions
 - **JWT** avec `jti` révocable (logout via Redis)
 - **MFA TOTP** (RFC 6238, sans dépendance externe)
 - **Rate-limiting** Redis (anti-bruteforce)

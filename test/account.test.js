@@ -3,7 +3,8 @@
 // backend — une régression ici est un manquement légal, pas juste un bug.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeApp, teardown, signupUser } from './helpers.js';
+import { makeApp, teardown, signupUser, STRONG_PASSWORD, uniqueEmail, preuve } from './helpers.js';
+import { totpCode, generateSecret } from '../src/totp.js';
 import { db } from '../src/db.js';
 import { tournoiDuMois } from '../src/routes/tournament.js';
 
@@ -78,7 +79,7 @@ test('suppression : purge réellement en cascade (progress, tournois, parties) e
   await app.inject({ method: 'POST', url: '/tournament/result', headers: authed(token),
     payload: { tournamentId: tournoiDuMois(), result: 'participant' } });
 
-  const del = await app.inject({ method: 'DELETE', url: '/account', headers: authed(token) });
+  const del = await app.inject({ method: 'DELETE', url: '/account', headers: authed(token), payload: { password: STRONG_PASSWORD } });
   assert.equal(del.statusCode, 200);
   assert.equal(del.json().ok, true);
 
@@ -105,7 +106,7 @@ test('suppression : purge réellement en cascade (progress, tournois, parties) e
 
 test('suppression : le job de purge respecte le délai de 30 jours (ne purge pas un compte tout juste supprimé)', async () => {
   const { token, user } = await signupUser(app);
-  await app.inject({ method: 'DELETE', url: '/account', headers: authed(token) });
+  await app.inject({ method: 'DELETE', url: '/account', headers: authed(token), payload: { password: STRONG_PASSWORD } });
 
   const { runPurge } = await import('../src/jobs/purge.js');
   await runPurge();
@@ -116,7 +117,7 @@ test('suppression : le job de purge respecte le délai de 30 jours (ne purge pas
 
 test('purge : un compte soft-supprimé depuis plus de 30 jours est réellement effacé', async () => {
   const { token, user } = await signupUser(app);
-  await app.inject({ method: 'DELETE', url: '/account', headers: authed(token) });
+  await app.inject({ method: 'DELETE', url: '/account', headers: authed(token), payload: { password: STRONG_PASSWORD } });
   // Recule artificiellement la date de suppression (le job compare à `now()`)
   await db.query(`UPDATE users SET deleted_at = now() - interval '31 days' WHERE id=$1`, [user.id]);
 
@@ -126,4 +127,58 @@ test('purge : un compte soft-supprimé depuis plus de 30 jours est réellement e
 
   const gone = await db.query(`SELECT id FROM users WHERE id=$1`, [user.id]);
   assert.equal(gone.rowCount, 0, 'purge définitive après le délai légal');
+});
+
+// ─── Audit de sécurité du 15/11/2026 : mot de passe redemandé, changement de mot de passe ───
+
+test('suppression : le jeton seul ne suffit plus, le mot de passe est redemandé', async () => {
+  const { token, user } = await signupUser(app);
+  let r = await app.inject({ method: 'DELETE', url: '/account', headers: authed(token) });
+  assert.equal(r.statusCode, 400, 'sans mot de passe');
+  r = await app.inject({ method: 'DELETE', url: '/account', headers: authed(token), payload: { password: 'PasLeBonMotDePasse9' } });
+  assert.equal(r.statusCode, 401, 'mauvais mot de passe');
+  const acct = await db.query(`SELECT deleted_at FROM users WHERE id=$1`, [user.id]);
+  assert.equal(acct.rows[0].deleted_at, null, 'le compte est intact');
+  const audit = await db.query(`SELECT 1 FROM audit_log WHERE user_id=$1 AND action='confirm_fail'`, [user.id]);
+  assert.equal(audit.rowCount, 1, 'l echec est trace');
+});
+
+test('suppression : avec la MFA active, le code est redemandé aussi', async () => {
+  const { token, user } = await signupUser(app);
+  const secret = generateSecret();
+  await db.query(`UPDATE users SET totp_secret=$2, totp_enabled=true WHERE id=$1`, [user.id, secret]);
+  let r = await app.inject({ method: 'DELETE', url: '/account', headers: authed(token), payload: { password: STRONG_PASSWORD } });
+  assert.equal(r.statusCode, 401); assert.equal(r.json().mfaRequired, true);
+  r = await app.inject({ method: 'DELETE', url: '/account', headers: authed(token), payload: { password: STRONG_PASSWORD, otp: totpCode(secret) } });
+  assert.equal(r.statusCode, 200);
+});
+
+test('mot de passe : le changer exige l ancien, refuse un nouveau faible, et coupe les autres sessions', async () => {
+  const u = await signupUser(app);
+  const autre = (await app.inject({ method: 'POST', url: '/auth/login', payload: { email: u.email, password: u.password } })).json().token;
+  const NOUVEAU = 'Sumito-Pac-Marguerite-2026';
+  let r = await app.inject({ method: 'POST', url: '/account/password', headers: authed(u.token), payload: { current: 'PasLeBonMotDePasse9', nouveau: NOUVEAU } });
+  assert.equal(r.statusCode, 401, 'ancien mot de passe faux');
+  for (const faible of ['12345678', '1234567890', 'azertyuiop', 'aaaaaaaaaaaa', u.password]) {
+    r = await app.inject({ method: 'POST', url: '/account/password', headers: authed(u.token), payload: { current: u.password, nouveau: faible } });
+    assert.equal(r.statusCode, 400, 'refusé : ' + faible); assert.equal(r.json().motDePasseRefuse, true);
+  }
+  r = await app.inject({ method: 'POST', url: '/account/password', headers: authed(u.token), payload: { current: u.password, nouveau: NOUVEAU } });
+  assert.equal(r.statusCode, 200); const neuf = r.json().token; assert.ok(neuf);
+  // les anciennes sessions tombent, la nouvelle marche
+  for (const tok of [u.token, autre]) assert.equal((await app.inject({ method: 'GET', url: '/profile', headers: authed(tok) })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'GET', url: '/profile', headers: authed(neuf) })).statusCode, 200);
+  // l'ancien mot de passe ne connecte plus, le nouveau oui
+  assert.equal((await app.inject({ method: 'POST', url: '/auth/login', payload: { email: u.email, password: u.password } })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url: '/auth/login', payload: { email: u.email, password: NOUVEAU } })).statusCode, 200);
+  const audit = await db.query(`SELECT 1 FROM audit_log WHERE user_id=$1 AND action='password_change'`, [u.user.id]);
+  assert.equal(audit.rowCount, 1);
+});
+
+test('mot de passe : un compte créé avec l ancienne règle (8 caractères) se connecte toujours', async () => {
+  const email = uniqueEmail('ancien');
+  const { hashPassword } = await import('../src/auth.js');
+  await db.query(`INSERT INTO users (email, password_hash, username, role) VALUES ($1, $2, 'ancien', 'player')`, [email, await hashPassword('12345678')]);
+  const r = await app.inject({ method: 'POST', url: '/auth/login', payload: { email, password: '12345678' } });
+  assert.equal(r.statusCode, 200);
 });
