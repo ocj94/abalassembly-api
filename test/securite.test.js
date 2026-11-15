@@ -37,7 +37,45 @@ test('🛡️ JWT : sans JWT_SECRET, le serveur refuse de démarrer (avant : il 
   assert.match(demarrer({ JWT_SECRET: 'dev-only-insecure-secret-change-me' }), /JWT_SECRET/, 'l\'ancien secret par défaut, écrit dans ce dépôt public');
   assert.match(demarrer({ JWT_SECRET: 'CHANGE_ME_32_bytes_hex_minimum' }), /JWT_SECRET/, 'la valeur d\'exemple de .env.example');
   assert.match(demarrer({ JWT_SECRET: 'court' }), /JWT_SECRET/);
-  assert.equal(demarrer({ JWT_SECRET: 'a'.repeat(64) }), '', 'un vrai secret : démarrage normal');
+  assert.equal(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'b'.repeat(64) }), '', 'un vrai secret : démarrage normal');
+});
+
+// ─── Audit de sécurité du 15/11/2026 : secrets MFA chiffrés, révocation en échec fermé ───
+
+test('🛡️ MFA : sans TOTP_CLE (ou avec celle de JWT_SECRET), le serveur refuse de démarrer', () => {
+  assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64) }), /TOTP_CLE/);
+  assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'court' }), /TOTP_CLE/);
+  assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'CHANGE_ME_32_bytes_hex_minimum' }), /TOTP_CLE/);
+  assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'a'.repeat(64) }), /TOTP_CLE/, 'pas la meme cle que JWT_SECRET');
+});
+
+test('🛡️ MFA : le secret est chiffré dans la base ; un ancien secret en clair est rechiffré au premier code juste', async () => {
+  const { totpCode } = await import('../src/totp.js');
+  const { dechiffrerTotp } = await import('../src/secretTotp.js');
+  const u = await signupUser(app);
+  const r = await app.inject({ method: 'POST', url: '/mfa/setup', headers: authed(u.token) });
+  const secret = r.json().secret;
+  let { rows } = await db.query(`SELECT totp_secret FROM users WHERE id=$1`, [u.user.id]);
+  assert.ok(rows[0].totp_secret.startsWith('v1:'), 'chiffré');
+  assert.ok(!rows[0].totp_secret.includes(secret), 'le secret clair n est pas dans la base');
+  assert.equal(dechiffrerTotp(rows[0].totp_secret), secret);
+  assert.equal((await app.inject({ method: 'POST', url: '/mfa/enable', headers: authed(u.token), payload: { otp: totpCode(secret) } })).statusCode, 200);
+  // un compte d'avant, secret en clair
+  const v = await signupUser(app);
+  await db.query(`UPDATE users SET totp_secret=$2, totp_enabled=true WHERE id=$1`, [v.user.id, secret]);
+  const login = await app.inject({ method: 'POST', url: '/auth/login', payload: { email: v.email, password: v.password, otp: totpCode(secret) } });
+  assert.equal(login.statusCode, 200);
+  ({ rows } = await db.query(`SELECT totp_secret FROM users WHERE id=$1`, [v.user.id]));
+  assert.ok(rows[0].totp_secret.startsWith('v1:'), 'rechiffré');
+});
+
+test('🛡️ Redis injoignable : un jeton est refusé (échec fermé), avant il était accepté même révoqué', async () => {
+  const { redis, isTokenRevoked } = await import('../src/redis.js');
+  const avant = redis.exists;
+  redis.exists = async () => { throw new Error('Redis en panne'); };
+  try { assert.equal(await isTokenRevoked('nimporte'), true); }
+  finally { redis.exists = avant; }
+  assert.equal(await isTokenRevoked('nimporte'), false);
 });
 
 test('🛡️ JWT : un jeton forgé avec l\'ancien secret public ne lit pas le profil de la victime', async () => {
@@ -195,4 +233,33 @@ test('SCORES : tournoisOuverts accepte le mois en cours, à un jour près', () =
   const t = Date.UTC(2026, 10, 30, 23, 30); // 30 novembre, 23 h 30 UTC
   assert.deepEqual(tournoisOuverts(t), ['2026-11', '2026-12']);
   assert.deepEqual(tournoisOuverts(Date.UTC(2026, 10, 15)), ['2026-11']);
+});
+
+test('🛡️ alertes : une vague d échecs de connexion est signalée, et envoyée à ALERTE_URL', async () => {
+  const { runAlertes } = await import('../src/jobs/alertes.js');
+  const avant = { ...process.env };
+  Object.assign(process.env, { ALERTE_ECHECS_TOTAL: '1000000', ALERTE_ECHECS_ADRESSE: '7', ALERTE_ECHECS_COMPTE: '1000000', ALERTE_URL: 'https://alertes.example/abal' });
+  const ip = 'test-alerte-' + Date.now();
+  try {
+    for (let i = 0; i < 7; i++) await db.query(`INSERT INTO audit_log (user_id, action, ip_hash) VALUES (NULL, 'login_fail', $1)`, [ip]);
+    const envois = [];
+    const alertes = await runAlertes({ envoyer: async (url, o) => { envois.push({ url, corps: JSON.parse(o.body) }); } });
+    const a = alertes.find(x => x.type === 'echecs_adresse' && x.adresse === ip);
+    assert.ok(a, 'alerte sur l adresse'); assert.equal(a.n, 7);
+    assert.equal(envois.length, 1); assert.equal(envois[0].url, 'https://alertes.example/abal');
+    assert.ok(envois[0].corps.alertes.some(x => x.adresse === ip));
+  } finally {
+    await db.query(`DELETE FROM audit_log WHERE ip_hash = $1`, [ip]);
+    for (const k of ['ALERTE_ECHECS_TOTAL', 'ALERTE_ECHECS_ADRESSE', 'ALERTE_ECHECS_COMPTE', 'ALERTE_URL']) { if (k in avant) process.env[k] = avant[k]; else delete process.env[k]; }
+  }
+});
+
+test('🛡️ journal : l adresse IP n y figure qu en condensé', () => {
+  // pino écrit directement sur la sortie (pas par process.stdout.write) : on lit celle d'un processus neuf
+  const sortie = execFileSync(process.execPath, ['-e',
+    "import('./src/server.js').then(async m => { const a = await m.build(); await a.inject({ method: 'GET', url: '/health', remoteAddress: '203.0.113.77' }); await a.close(); process.exit(0); })"],
+    { cwd: racine, env: process.env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000 }).toString();
+  assert.match(sortie, /"url":"\/health"/, 'la requete est journalisee');
+  assert.ok(!sortie.includes('203.0.113.77'), 'pas d IP en clair');
+  assert.match(sortie, /"ip":"[0-9a-f]{32}"/, 'son condense');
 });

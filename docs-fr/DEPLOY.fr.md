@@ -22,7 +22,7 @@ lancer quoi que ce soit.
 ## Essai local, en trois commandes
 
 ```bash
-cp .env.example .env          # puis remplir JWT_SECRET
+cp .env.example .env          # puis remplir JWT_SECRET, TOTP_CLE, POSTGRES_PASSWORD, REDIS_PASSWORD
 docker compose up -d db redis
 docker compose run --rm api npm run migrate
 docker compose up -d api
@@ -61,6 +61,29 @@ Sans `JWT_SECRET`, ou avec la valeur d'exemple, ou avec moins de 32
 caractères, le serveur **refuse de démarrer**. Avant novembre 2026, il
 démarrait avec un secret écrit dans ce dépôt public : n'importe qui pouvait
 fabriquer un jeton valable pour n'importe quel compte.
+
+`TOTP_CLE` (même commande, valeur différente) chiffre les secrets de double
+authentification dans la base : une fuite de la base seule ne donne plus les
+codes. Elle est obligatoire comme `JWT_SECRET`. Ne pas la changer à la légère :
+les secrets MFA chiffrés avec l'ancienne deviennent illisibles, et la MFA des
+comptes concernés est à refaire.
+
+Dans la pile docker-compose, `POSTGRES_PASSWORD` et `REDIS_PASSWORD` sont
+obligatoires (`openssl rand -hex 24`) : avant novembre 2026, la base prenait
+`abal` par défaut et Redis n'avait pas de mot de passe.
+
+## Journaux et alertes
+
+Le journal du serveur n'écrit jamais l'adresse IP en clair, seulement son
+condensé, comme `audit_log`. Le garder **30 jours** chez l'hébergeur (dans la
+pile docker-compose : 5 fichiers de 10 Mo, en rotation).
+
+`npm run alertes`, à lancer **chaque heure** (cron de l'hébergeur), regarde la
+dernière heure d'`audit_log` et signale les échecs de connexion ou de code MFA
+trop nombreux (en tout, par adresse, par compte), et les vagues d'inscriptions
+ou de suppressions. Chaque alerte est écrite dans le journal (`[alerte]`) et,
+si `ALERTE_URL` est réglée, envoyée en JSON à cette adresse. Seuils dans
+`.env.example`. `npm run purge` se lance, lui, chaque nuit.
 
 ## Le relais devant le serveur (`TRUST_PROXY`)
 
@@ -163,10 +186,14 @@ Rien de ce qui suit n'est fait, et chacun de ces points engage :
   sessions d'un compte supprimé, MFA (retrait sans code, rejeu, essais
   illimités), scores déclarés par le client, Labo distribué, dépendances.
   Chaque attaque est rejouée par les tests. Restent ouverts, moins graves :
-  mots de passe faibles acceptés (`password`, `12345678`), inscription et
-  temps de réponse de la connexion qui révèlent si une adresse a un compte,
-  pseudos contenant du HTML (à échapper à l'affichage). Un regard extérieur
-  reste souhaitable avant l'ouverture.
+  inscription et temps de réponse de la connexion qui révèlent si une adresse
+  a un compte, réinitialisation du mot de passe par e-mail (pas encore
+  d'adresse d'envoi). Le second audit (15 novembre 2026) a corrigé les mots de
+  passe faibles, les pseudos en HTML, l'absence de changement de mot de passe,
+  la suppression sans mot de passe, la révocation en panne de Redis, les
+  secrets MFA en clair, les IP en clair dans le journal, l'absence d'alertes et
+  les mots de passe par défaut de la pile Docker. Un regard extérieur reste
+  souhaitable avant l'ouverture.
 - **Une raison.** Aujourd'hui, la partie par code permet de jouer à deux
   sans compte ni serveur. Tant que personne ne demande à retrouver ses
   parties depuis un autre appareil, mettre ceci en ligne ajoute une surface

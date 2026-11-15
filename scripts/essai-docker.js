@@ -57,6 +57,9 @@ try {
   fs.writeFileSync('.env', [
     'PORT=3000', 'NODE_ENV=production', 'CORS_ORIGINS=http://localhost',
     'JWT_SECRET=' + crypto.randomBytes(32).toString('hex'),
+    'TOTP_CLE=' + crypto.randomBytes(32).toString('hex'),              // obligatoires depuis l'audit du 15/11/2026
+    'POSTGRES_PASSWORD=' + crypto.randomBytes(24).toString('hex'),
+    'REDIS_PASSWORD=' + crypto.randomBytes(24).toString('hex'),
     'ORDO_BAIL_S=6',                                   // signe de vie toutes les 2 s : l'essai va plus vite
     'ABA_CALCUL_EMAIL=' + CALCUL.email, 'ABA_CALCUL_MDP=' + CALCUL.password, 'ABA_COEURS=1', ''].join('\n'));
 

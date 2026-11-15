@@ -4,7 +4,8 @@ import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { cleIp } from './protection.js';
 import { redis } from './redis.js';
-import { jwtSecret } from './auth.js';
+import { jwtSecret, hashIp } from './auth.js';
+import { totpCle } from './secretTotp.js';
 
 import authRoutes from './routes/auth.js';
 import profileRoutes from './routes/profile.js';
@@ -33,7 +34,12 @@ export function trustProxyDe(v) {
 
 export async function build() {
   jwtSecret(); // pas de secret de signature valable : on s'arrête ici, avant d'écouter
-  const app = Fastify({ logger: true, trustProxy: trustProxyDe(process.env.TRUST_PROXY), bodyLimit: 256 * 1024 });
+  totpCle();   // pas de clé de chiffrement des secrets MFA : idem (src/secretTotp.js)
+  // Journal : l'adresse IP n'y est jamais en clair, seulement son condensé (hashIp, comme dans
+  // audit_log) — audit de sécurité du 15/11/2026, RGPD : minimisation. Conservation : 30 jours
+  // chez l'hébergeur (docs-fr/DEPLOY.fr.md) ; dans la pile docker-compose, rotation par taille.
+  const logger = { serializers: { req: (r) => ({ method: r.method, url: r.url, ip: hashIp(r.ip) }) } };
+  const app = Fastify({ logger, trustProxy: trustProxyDe(process.env.TRUST_PROXY), bodyLimit: 256 * 1024 });
 
   // En-têtes de sécurité HTTP
   await app.register(helmet, { contentSecurityPolicy: false });

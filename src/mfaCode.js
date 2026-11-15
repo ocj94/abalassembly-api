@@ -1,6 +1,7 @@
 import { db } from './db.js';
 import { redis } from './redis.js';
 import { totpStep } from './totp.js';
+import { dechiffrerTotp, chiffrerTotp, estChiffre } from './secretTotp.js';
 
 /* Vérification d'un code MFA par les routes (connexion, activation, désactivation).
    Trois protections, absentes avant :
@@ -28,7 +29,9 @@ export async function verifierCodeMfa(uid, secret, otp) {
   if ((await echecs(uid)) >= MFA_ESSAIS_MAX) {
     return { ok: false, code: 429, error: 'trop de codes MFA faux : réessayer dans 15 minutes' };
   }
-  const step = totpStep(secret, otp);
+  // secret = la valeur stockée (chiffrée depuis le 15/11/2026, src/secretTotp.js)
+  const clair = dechiffrerTotp(secret);
+  const step = clair ? totpStep(clair, otp) : null;
   if (step === null) {
     await noterEchec(uid);
     return { ok: false, code: 401, error: 'code MFA invalide' };
@@ -41,5 +44,9 @@ export async function verifierCodeMfa(uid, secret, otp) {
     return { ok: false, code: 401, error: 'code MFA déjà utilisé : attendre le suivant' };
   }
   try { await redis.del(cle(uid)); } catch (e) {}
+  // ancien secret encore en clair : rechiffré dès ce premier code juste
+  if (!estChiffre(secret)) {
+    try { await db.query(`UPDATE users SET totp_secret = $2 WHERE id = $1 AND totp_secret = $3`, [uid, chiffrerTotp(clair), secret]); } catch (e) {}
+  }
   return { ok: true };
 }

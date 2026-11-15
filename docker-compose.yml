@@ -2,7 +2,7 @@
 # Chez un hebergeur gere (Scaleway, Clever Cloud, Render), on ne garde que
 # le service `api` : la base et Redis sont fournis par la plateforme.
 #
-#   cp .env.example .env   puis remplir JWT_SECRET
+#   cp .env.example .env   puis remplir JWT_SECRET, TOTP_CLE, POSTGRES_PASSWORD et REDIS_PASSWORD
 #   docker compose up -d db redis
 #   docker compose run --rm api npm run migrate
 #   docker compose up -d api
@@ -20,7 +20,8 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: abal
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-abal}
+      # obligatoire (audit du 15/11/2026) : avant, sans lui, le mot de passe était « abal »
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env (openssl rand -hex 24)}
       POSTGRES_DB: abalassembly
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -33,11 +34,14 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--save", "60", "1", "--appendonly", "no"]
+    # mot de passe obligatoire (audit du 15/11/2026) : avant, Redis n'en avait pas
+    command: ["sh", "-c", "exec redis-server --save 60 1 --appendonly no --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?définir REDIS_PASSWORD dans .env (openssl rand -hex 24)}
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -49,14 +53,18 @@ services:
       # sslmode=disable : la base n'est joignable que par le réseau interne de cette pile,
       # et l'image postgres n'a pas de certificat. Sans lui, NODE_ENV=production exige SSL
       # (src/db.js) et l'API ne se connecte pas. Base hébergée ailleurs : garder SSL.
-      DATABASE_URL: postgres://abal:${POSTGRES_PASSWORD:-abal}@db:5432/abalassembly?sslmode=disable
-      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://abal:${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env}@db:5432/abalassembly?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD:?définir REDIS_PASSWORD dans .env}@redis:6379
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
     ports:
       - "127.0.0.1:3000:3000"   # jamais expose directement : passer par un reverse proxy TLS
     restart: unless-stopped
+    # Journal tournant : 5 fichiers de 10 Mo au plus (l'IP n'y est que condensée, src/server.js)
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
 
   # Un exécutant de l'ordonnanceur : il joue les missions de calcul du Labo avec le
   # moteur du jeu (moteur/), et l'API vérifie chaque résultat. Même image que l'API,

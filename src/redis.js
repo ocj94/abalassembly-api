@@ -14,6 +14,9 @@ redis.on('error', (err) => {
 export async function revokeToken(jti, ttlSeconds) {
   try { await redis.set('revoked:' + jti, '1', 'EX', Math.max(1, ttlSeconds)); } catch (e) {}
 }
+// Redis injoignable : on ne sait pas si le jeton a été révoqué, donc on le refuse (échec
+// fermé, audit de sécurité du 15/11/2026). Avant, il était accepté : un jeton révoqué par
+// une déconnexion redevenait valable pendant une panne de Redis.
 export async function isTokenRevoked(jti) {
-  try { return (await redis.exists('revoked:' + jti)) === 1; } catch (e) { return false; }
+  try { return (await redis.exists('revoked:' + jti)) === 1; } catch (e) { return true; }
 }

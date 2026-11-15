@@ -22,6 +22,9 @@ Please include:
 - Password at sign-up and on change: at least 10 characters, and refused if it is among the most common ones (local list from SecLists, `src/data/mots-de-passe-courants.txt`: no password is sent anywhere), if it repeats a single character or contains the username or e-mail address (audit of 15/11/2026). An account created earlier still logs in
 - Usernames limited to letters (accents included), digits, `_`, `.` and `-`: never HTML
 - Changing one's password (`POST /account/password`) and deleting one's account (`DELETE /account`) ask for the password again, plus the MFA code if enabled; a change ends every other session
+- MFA secrets **encrypted** in the database (AES-256-GCM, key `TOTP_CLE` outside the database); a token is refused when Redis does not answer (fail closed)
+- Server log without IPs in clear (hashed), kept 30 days; `npm run alertes` every hour reports waves of failures, sign-ups or deletions
+- docker-compose stack: database and Redis passwords mandatory
 - **JWT** with a revocable `jti` (logout via Redis)
 - **TOTP MFA** (RFC 6238, no external dependency)
 - **Redis rate-limiting** (anti-brute-force)

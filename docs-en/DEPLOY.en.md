@@ -21,7 +21,7 @@ running anything.
 ## Local trial, in three commands
 
 ```bash
-cp .env.example .env          # then fill in JWT_SECRET
+cp .env.example .env          # then fill in JWT_SECRET, TOTP_CLE, POSTGRES_PASSWORD, REDIS_PASSWORD
 docker compose up -d db redis
 docker compose run --rm api npm run migrate
 docker compose up -d api
@@ -59,6 +59,28 @@ Without `JWT_SECRET`, or with the example value, or with fewer than 32
 characters, the server **refuses to start**. Before November 2026 it started
 with a secret written in this public repository: anyone could forge a valid
 token for any account.
+
+`TOTP_CLE` (same command, a different value) encrypts the two-factor secrets
+in the database: a leak of the database alone no longer gives away the codes.
+It is mandatory like `JWT_SECRET`. Don't change it lightly: MFA secrets
+encrypted with the old one become unreadable, and those accounts must set up
+MFA again.
+
+In the docker-compose stack, `POSTGRES_PASSWORD` and `REDIS_PASSWORD` are
+mandatory (`openssl rand -hex 24`): before November 2026, the database
+defaulted to `abal` and Redis had no password.
+
+## Logs and alerts
+
+The server log never writes the IP address in clear, only its hash, like
+`audit_log`. Keep it **30 days** at the host (in the docker-compose stack:
+5 rotating files of 10 MB).
+
+`npm run alertes`, to run **every hour** (the host's cron), looks at the last
+hour of `audit_log` and reports too many failed logins or MFA codes (in total,
+per address, per account), and waves of sign-ups or deletions. Each alert is
+written to the log (`[alerte]`) and, if `ALERTE_URL` is set, posted as JSON to
+that address. Thresholds in `.env.example`. `npm run purge` runs every night.
 
 ## The proxy in front of the server (`TRUST_PROXY`)
 
@@ -156,10 +178,13 @@ None of the following is done, and each of these points carries real weight:
   secret, bypassable rate limiting, bootstrap admin, sessions of a deleted
   account, MFA (removal without a code, replay, unlimited attempts), scores
   declared by the client, distributed Lab, dependencies. Every attack is
-  replayed by the tests. Still open, less severe: weak passwords accepted
-  (`password`, `12345678`), signup and login response time revealing whether
-  an address has an account, usernames containing HTML (to be escaped on
-  display). An outside review is still advisable before opening.
+  replayed by the tests. Still open, less severe: signup and login response
+  time revealing whether an address has an account, password reset by e-mail
+  (no sending address yet). The second audit (15 November 2026) fixed weak
+  passwords, HTML usernames, the missing password change, deletion without a
+  password, revocation during a Redis outage, MFA secrets in clear, IPs in
+  clear in the log, the lack of alerts and the Docker stack's default
+  passwords. An outside review is still advisable before opening.
 - **A reason.** Today, game-by-code already lets two people play without an
   account or a server. Until someone actually asks to pick up their games on
   another device, putting this online adds an attack surface and a

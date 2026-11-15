@@ -2,6 +2,7 @@ import { requireAuth } from '../auth.js';
 import { generateSecret, otpauthUri } from '../totp.js';
 import { verifierCodeMfa } from '../mfaCode.js';
 import { db } from '../db.js';
+import { chiffrerTotp } from '../secretTotp.js';
 
 // Gestion du MFA (TOTP). Toutes les routes exigent d'être authentifié.
 // Recommandé pour tous les comptes, obligatoire en pratique pour les admins.
@@ -19,8 +20,9 @@ export default async function (app) {
       return reply.code(409).send({ error: 'MFA déjà active : la désactiver d\'abord avec un code (/mfa/disable)' });
     }
     const secret = generateSecret();
+    // stocké chiffré (src/secretTotp.js) ; le joueur reçoit le secret en clair, une seule fois
     await db.query(`UPDATE users SET totp_secret = $2, totp_enabled = false, totp_last_step = NULL WHERE id = $1`,
-      [req.user.sub, secret]);
+      [req.user.sub, chiffrerTotp(secret)]);
     const { rows } = await db.query(`SELECT email FROM users WHERE id = $1`, [req.user.sub]);
     const account = (rows[0] && rows[0].email) || req.user.name || 'compte';
     return { secret, otpauth: otpauthUri(secret, account) };
