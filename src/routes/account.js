@@ -59,12 +59,10 @@ export default async function (app) {
     if (await verifyPassword(c.u.password_hash, req.body.nouveau))
       return reply.code(400).send({ error: 'le nouveau mot de passe est identique à l\'ancien', motDePasseRefuse: true });
     const hash = await hashPassword(req.body.nouveau);
-    // L'heure du changement vient de ce serveur, arrondie à la seconde : le nouveau jeton,
-    // émis juste après, a un iat au moins égal (une horloge de base en avance le refuserait).
-    const change = new Date(Math.floor(Date.now() / 1000) * 1000);
+    // La version des sessions avance : tout jeton émis avant est refusé par requireAuth.
     const { rows } = await db.query(
-      `UPDATE users SET password_hash = $2, password_changed_at = $3
-        WHERE id = $1 AND deleted_at IS NULL RETURNING id, username, role`, [uid, hash, change]);
+      `UPDATE users SET password_hash = $2, password_changed_at = now(), sessions_version = sessions_version + 1
+        WHERE id = $1 AND deleted_at IS NULL RETURNING id, username, role, sessions_version`, [uid, hash]);
     if (req.user.jti) await revokeToken(req.user.jti, tokenTtlSeconds());
     await tracer(uid, 'password_change', req);
     return { ok: true, token: issueToken(rows[0]) };

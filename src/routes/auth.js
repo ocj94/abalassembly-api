@@ -78,7 +78,7 @@ export default async function (app) {
       if (!p.ok) return reply.code(401).send({ error: p.error, preuveRequise: true });
     }
     const { rows } = await db.query(
-      `SELECT id, username, email, password_hash, country, role, totp_secret, totp_enabled
+      `SELECT id, username, email, password_hash, country, role, totp_secret, totp_enabled, sessions_version
        FROM users WHERE email = $1 AND deleted_at IS NULL`,
       [email.toLowerCase()]
     );
@@ -100,10 +100,11 @@ export default async function (app) {
       }
     }
     await effacerEchecsConnexion(email);
-    delete u.password_hash; delete u.totp_secret;
+    const jeton = issueToken(u);
+    delete u.password_hash; delete u.totp_secret; delete u.sessions_version;
     await db.query(`UPDATE users SET last_seen_at = now() WHERE id = $1`, [u.id]);
     await audit(u.id, 'login', req);
-    return { user: u, token: issueToken(u) };
+    return { user: u, token: jeton };
   });
 
   // ─── Déconnexion : révoque le jeton courant ───
