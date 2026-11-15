@@ -298,8 +298,11 @@ export default async function (app) {
       // demi-coups recherchés par le serveur : tirés au hasard ici, inconnus de l'exécutant à l'avance
       const debut = Math.min(mission.ouverture, res.coups.length), possibles = [];
       for (let i = debut; i < res.coups.length; i++) possibles.push(i);
-      const indices = [];
-      while (indices.length < Math.min(coupsVerifies(), possibles.length)) {
+      // nombre fixé AVANT le tirage : avant (audit du 15/11/2026), la borne relisait possibles.length,
+      // qui rétrécit à chaque tirage — on vérifiait au plus la moitié des demi-coups demandés, et une
+      // partie jouée avec d'autres poids passait parfois (test « résultats truqués » qui échouait au hasard)
+      const indices = [], aVerifier = Math.min(coupsVerifies(), possibles.length);
+      while (indices.length < aVerifier) {
         const k = possibles.splice(crypto.randomInt(possibles.length), 1)[0]; indices.push(k);
       }
       let v;

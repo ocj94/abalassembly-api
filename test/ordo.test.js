@@ -356,3 +356,14 @@ test('🧠 auto-jeu : un seul jeu de poids, une graine par partie, résultat vé
   assert.equal(lc.length - 1, r2.positions);
   assert.equal(r2.positions, plies + 3 - 3 * 4, 'sans les positions d\'ouverture');
 });
+
+test('🛡️ vérification : le serveur recherche bien autant de demi-coups que demandé (avant : la moitié au plus)', async () => {
+  await campagne({ paires: 1 });
+  const x = await executant('node', 1);
+  await avecEnv('ORDO_VERIF_COUPS', '1000', async () => {
+    const r = (await reclamer(x)).json(); const res = jouerMission(fil, r.mission);
+    const k = await rendre(x, r.tentative, res);
+    assert.equal(k.statusCode, 200);
+    assert.equal(k.json().verifies, res.coups.length - r.mission.ouverture, 'tous les demi-coups après l ouverture');
+  });
+});
