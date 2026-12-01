@@ -4,6 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import jwt from 'jsonwebtoken';
@@ -14,6 +15,7 @@ import { totpCode } from '../src/totp.js';
 import { MFA_ESSAIS_MAX } from '../src/mfaCode.js';
 import { tournoisOuverts, tournoiDuMois, TOURNOI_XP } from '../src/routes/tournament.js';
 import { changerRole } from '../scripts/admin.js';
+import { SECRETS_PUBLICS, estSecretPublic } from '../src/secretsPublics.js';
 
 const racine = join(dirname(fileURLToPath(import.meta.url)), '..');
 let app;
@@ -47,6 +49,39 @@ test('🛡️ MFA : sans TOTP_CLE (ou avec celle de JWT_SECRET), le serveur refu
   assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'court' }), /TOTP_CLE/);
   assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'CHANGE_ME_32_bytes_hex_minimum' }), /TOTP_CLE/);
   assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'a'.repeat(64) }), /TOTP_CLE/, 'pas la meme cle que JWT_SECRET');
+});
+
+// ─── Audit des 7 portes du 01/12/2026 : le dépôt ne contient aucun secret utilisable ───
+
+/* Les deux gardes refusaient l'ancien secret par défaut et la valeur d'exemple de .env.example,
+   mais chacune tenait sa propre liste et ni l'une ni l'autre ne connaissait celles de .env.test
+   — lui aussi commité, et assez long pour passer le minimum de 32 caractères. Une production
+   lancée par erreur sur ce fichier démarrait donc avec un secret de signature que tout le monde
+   peut lire : n'importe qui fabriquait un jeton valide pour n'importe quel compte, admin compris.
+   Deux verrous depuis : les valeurs sont sorties du dépôt (npm test tire les siennes), et celles
+   qui y ont figuré restent refusées, car l'historique Git, lui, ne s'efface pas. */
+
+test('🛡️ secrets : aucun fichier d\'environnement commité ne contient de secret utilisable', () => {
+  for (const nom of ['.env.example', '.env.test']) {
+    const chemin = join(racine, nom);
+    if (!existsSync(chemin)) continue;
+    const texte = readFileSync(chemin, 'utf8');
+    for (const cle of ['JWT_SECRET', 'TOTP_CLE']) {
+      const v = ((texte.match(new RegExp('^' + cle + '=(.*)$', 'm')) || [])[1] || '').trim();
+      if (!v) continue;                       // absent ou vide : rien à refuser
+      assert.ok(estSecretPublic(v), cle + ' de ' + nom + ' est dans le dépôt : il doit figurer dans SECRETS_PUBLICS');
+      assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: 'b'.repeat(64), [cle]: v }), new RegExp(cle),
+        cle + ' de ' + nom + ' : une valeur lisible dans le dépôt ne doit jamais faire démarrer le serveur');
+    }
+  }
+});
+
+test('🛡️ secrets : toute valeur ayant figuré dans le dépôt est refusée au démarrage', () => {
+  assert.ok(SECRETS_PUBLICS.length >= 4, 'la liste garde la mémoire des valeurs passées (historique Git compris)');
+  for (const v of SECRETS_PUBLICS) {
+    assert.match(demarrer({ TOTP_CLE: 'b'.repeat(64), JWT_SECRET: v }), /JWT_SECRET/, 'refusée comme JWT_SECRET');
+    assert.match(demarrer({ JWT_SECRET: 'a'.repeat(64), TOTP_CLE: v }), /TOTP_CLE/, 'refusée comme TOTP_CLE');
+  }
 });
 
 test('🛡️ MFA : le secret est chiffré dans la base ; un ancien secret en clair est rechiffré au premier code juste', async () => {

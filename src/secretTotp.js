@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { estSecretPublic } from './secretsPublics.js';
 
 /* Secrets de double authentification chiffrés dans la base (audit de sécurité du 15/11/2026).
    Avant, users.totp_secret était en clair : une fuite de la base donnait les codes de tous
@@ -9,14 +10,13 @@ import crypto from 'node:crypto';
    (src/mfaCode.js). Changer TOTP_CLE rend illisibles les secrets chiffrés : la MFA des comptes
    concernés est alors à refaire (/mfa/disable n'est plus possible : un admin remet
    totp_secret à NULL et totp_enabled à false). */
-const EXEMPLE = 'CHANGE_ME_32_bytes_hex_minimum';
 export const TOTP_CLE_MIN = 32;
 
 export function totpCle() {
   const s = process.env.TOTP_CLE || '';
-  if (s.length < TOTP_CLE_MIN || s === EXEMPLE || s === process.env.JWT_SECRET) {
+  if (s.length < TOTP_CLE_MIN || estSecretPublic(s) || s === process.env.JWT_SECRET) {
     throw new Error('TOTP_CLE absente, trop courte (moins de ' + TOTP_CLE_MIN +
-      ' caractères), laissée à sa valeur d\'exemple ou identique à JWT_SECRET : le serveur refuse de démarrer. ' +
+      ' caractères), écrite en clair dans le dépôt (voir src/secretsPublics.js) ou identique à JWT_SECRET : le serveur refuse de démarrer. ' +
       'Générer une clé avec : openssl rand -hex 32');
   }
   return crypto.createHash('sha256').update('abalassembly:totp:' + s).digest();

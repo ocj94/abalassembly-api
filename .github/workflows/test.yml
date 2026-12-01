@@ -58,6 +58,8 @@ jobs:
         # .env.test (committé) pointe déjà vers localhost:5432 / localhost:6379
         # avec les mêmes identifiants que les services CI ci-dessus — une seule
         # source de vérité pour la config de test, en local comme en CI.
+        # Il ne contient PAS de JWT_SECRET ni de TOTP_CLE : scripts/avec-secrets.js
+        # les tire au sort à chaque lancement (audit des 7 portes, 01/12/2026).
 
   engine-sync:
     runs-on: ubuntu-latest

@@ -4,15 +4,17 @@
   "description": "Backend dormant d'Abalassembly — Fastify + PostgreSQL + Redis, RGPD-ready",
   "license": "GPL-3.0-or-later",
   "type": "module",
-  "engines": { "node": ">=20.6" },
+  "engines": {
+    "node": ">=20.6"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "migrate": "node migrations/run.js",
     "purge": "node -e \"import('./src/jobs/purge.js').then(m=>m.runPurge()).then(()=>process.exit(0))\"",
     "alertes": "node -e \"import('./src/jobs/alertes.js').then(m=>m.runAlertes()).then(()=>process.exit(0))\"",
-    "pretest": "node --env-file=.env.test migrations/run.js",
-    "test": "node --env-file=.env.test --test --test-concurrency=1 test/*.test.js"
+    "pretest": "node scripts/avec-secrets.js --env-file=.env.test migrations/run.js",
+    "test": "node scripts/avec-secrets.js --env-file=.env.test --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

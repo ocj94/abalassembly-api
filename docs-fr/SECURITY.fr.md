@@ -37,3 +37,7 @@ Merci d'inclure :
 - Labo distribué : une partie par envoi, rejouée et conclue, seul son résultat compte ; 3 contributeurs au moins ; validation d'un admin avant tout nouveau champion — voir le README
 - Chaque attaque de l'audit de novembre 2026 est rejouée par la suite de tests (`test/securite.test.js`, tests 🛡️ de `test/lab.test.js` et `test/ratelimit.test.js`)
 - Dependabot activé (alertes + mises à jour de sécurité automatiques sur les dépendances npm)
+
+## Audits
+
+- [Les 7 portes](Les-7-portes.fr.md) — audit du 01/12/2026 : état des sept portes, ce qui a été corrigé, et les tests à relancer avant chaque mise en ligne.

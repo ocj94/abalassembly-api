@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { isTokenRevoked } from './redis.js';
 import { db } from './db.js';
+import { estSecretPublic } from './secretsPublics.js';
 
 const TOKEN_TTL = '7d';
 const TOKEN_TTL_SECONDS = 7 * 24 * 3600;
@@ -12,14 +13,10 @@ const TOKEN_TTL_SECONDS = 7 * 24 * 3600;
 // écrit en clair dans ce dépôt public : n'importe qui pouvait fabriquer un jeton
 // valide pour n'importe quel compte, admin compris. Désormais, pas de secret
 // (ou un secret d'exemple, ou trop court) = pas de démarrage.
-const SECRETS_CONNUS = [
-  'dev-only-insecure-secret-change-me',   // l'ancien secret par défaut, public
-  'CHANGE_ME_32_bytes_hex_minimum'        // la valeur d'exemple de .env.example
-];
 export const JWT_SECRET_MIN = 32;
 export function jwtSecret() {
   const s = process.env.JWT_SECRET || '';
-  if (s.length < JWT_SECRET_MIN || SECRETS_CONNUS.includes(s)) {
+  if (s.length < JWT_SECRET_MIN || estSecretPublic(s)) {
     throw new Error('JWT_SECRET absent, trop court (moins de ' + JWT_SECRET_MIN +
       ' caractères) ou laissé à sa valeur d\'exemple : le serveur refuse de démarrer. ' +
       'Générer un secret avec : openssl rand -hex 32');
