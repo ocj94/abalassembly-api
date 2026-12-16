@@ -85,6 +85,13 @@ ou de suppressions. Chaque alerte est écrite dans le journal (`[alerte]`) et,
 si `ALERTE_URL` est réglée, envoyée en JSON à cette adresse. Seuils dans
 `.env.example`. `npm run purge` se lance, lui, chaque nuit.
 
+Ces alertes-là surveillent les **abus**. Les **pannes** sont surveillées à part,
+en continu, par `src/surveillance.js` : `/pret` interroge vraiment la base et
+Redis (503 si l'une des deux manque), `/metrics` donne les compteurs au format
+de Prometheus, et une alerte part dès qu'une erreur interne survient ou que le
+pool de connexions sature. Réglages et sondes à brancher :
+**[docs-fr/Surveillance.fr.md](Surveillance.fr.md)**.
+
 ## Le relais devant le serveur (`TRUST_PROXY`)
 
 La limite de débit compte les requêtes par adresse. Derrière un relais

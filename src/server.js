@@ -6,6 +6,7 @@ import { cleIp } from './protection.js';
 import { redis } from './redis.js';
 import { jwtSecret, hashIp } from './auth.js';
 import { totpCle } from './secretTotp.js';
+import { brancher as brancherSurveillance } from './surveillance.js';
 
 import authRoutes from './routes/auth.js';
 import profileRoutes from './routes/profile.js';
@@ -62,8 +63,14 @@ export async function build() {
     keyGenerator: (req) => cleIp(req.ip)     // IPv6 : par bloc /64 (src/protection.js)
   });
 
-  // Sonde de vie (pour le load-balancer / monitoring)
+  // Sonde de vie : le processus repond. Elle ne dit RIEN de la base ni de Redis —
+  // c'est /pret qui les interroge vraiment (src/surveillance.js).
   app.get('/health', async () => ({ ok: true, ts: Date.now() }));
+
+  // Surveillance technique : compteurs, /pret, /metrics, alerte sur panne et sur
+  // saturation du pool. Branchee avant les routes metier pour que le gestionnaire
+  // d'erreur couvre tout le monde (docs-fr/Surveillance.fr.md).
+  brancherSurveillance(app);
 
   // Routes métier
   await app.register(authRoutes, { prefix: '/auth' });
