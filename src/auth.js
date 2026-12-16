@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { isTokenRevoked } from './redis.js';
 import { db } from './db.js';
 import { estSecretPublic } from './secretsPublics.js';
+import { avecFile } from './fileArgon2.js';
 
 const TOKEN_TTL = '7d';
 const TOKEN_TTL_SECONDS = 7 * 24 * 3600;
@@ -25,11 +26,14 @@ export function jwtSecret() {
 }
 
 // ─── Mots de passe : argon2id (recommandation OWASP) ───
+// Les deux passent par la file d'attente : au plus quelques calculs à la fois, pour que
+// les places du vivier de fils de libuv restent disponibles à `pg` pour joindre la base.
+// Sans elle, cent inscriptions simultanées saturaient le pool (src/fileArgon2.js).
 export function hashPassword(plain) {
-  return argon2.hash(plain, { type: argon2.argon2id });
+  return avecFile(() => argon2.hash(plain, { type: argon2.argon2id }));
 }
 export function verifyPassword(hash, plain) {
-  return argon2.verify(hash, plain).catch(() => false);
+  return avecFile(() => argon2.verify(hash, plain)).catch((e) => { if (e && e.surcharge) throw e; return false; });
 }
 
 // Email inconnu (ou compte anonymisé, sans mot de passe) : on fait quand même un

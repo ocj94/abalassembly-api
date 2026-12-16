@@ -116,7 +116,9 @@ test('une rafale de pannes ne produit qu\'une alerte par periode de repos', asyn
 
 test('une erreur interne ne fuite pas son message, mais laisse un identifiant a suivre', async () => {
   const a = await build();
-  a.get('/casse-exprès', async () => { throw new Error('Connection terminated due to connection timeout'); });
+  // Une vraie panne, pas une surcharge passagere : celle-la reste une 500 (le message
+  // « Connection terminated... » est desormais lu comme une surcharge et rend un 503).
+  a.get('/casse-exprès', async () => { throw new Error('relation "users" does not exist'); });
   await a.ready();
   try {
     const r = await a.inject({ method: 'GET', url: '/casse-exprès' });
@@ -124,7 +126,7 @@ test('une erreur interne ne fuite pas son message, mais laisse un identifiant a 
     const j = JSON.parse(r.body);
     assert.strictEqual(j.error, 'internal');
     assert.ok(j.id, 'un identifiant de requete, pour retrouver la ligne dans le journal');
-    assert.ok(!/Connection terminated|timeout/i.test(r.body), 'l\'interieur ne sort pas');
+    assert.ok(!/relation|does not exist/i.test(r.body), 'l\'interieur ne sort pas');
   } finally { await a.close(); }
 });
 
@@ -132,4 +134,75 @@ test('une erreur 4xx garde son message : c\'est une reponse utile au client', as
   const r = await app.inject({ method: 'POST', url: '/auth/login', payload: { email: 'pas-un-email' } });
   assert.ok(r.statusCode >= 400 && r.statusCode < 500, 'attendu une 4xx, obtenu ' + r.statusCode);
   assert.ok(r.body.length > 2, 'le corps n\'est pas vide');
+});
+
+// ─── La file devant argon2 et le 503 de surcharge (16/12/2026) ───
+
+test('la file ne laisse jamais plus de calculs en parallele que son quota', async () => {
+  const F = await import('../src/fileArgon2.js');
+  F.razFile();
+  let enCours = 0, pointe = 0;
+  const faux = () => F.avecFile(async () => {
+    enCours++; if (enCours > pointe) pointe = enCours;
+    await new Promise(r => setTimeout(r, 15));
+    enCours--;
+  });
+  await Promise.all(Array.from({ length: 30 }, faux));
+  assert.ok(pointe <= F.SIMULTANES, 'jusqu\'a ' + pointe + ' calculs en parallele pour un quota de ' + F.SIMULTANES);
+  assert.ok(pointe >= 1, 'la file laisse bien passer');
+  assert.strictEqual(F.etatFile().actifs, 0, 'toutes les places sont rendues a la fin');
+  assert.strictEqual(F.etatFile().enAttente, 0);
+});
+
+test('au-dela de la file maximale, on refuse tout de suite plutot que de faire patienter', async () => {
+  const F = await import('../src/fileArgon2.js');
+  const avant = process.env.ARGON2_FILE_MAX;
+  process.env.ARGON2_FILE_MAX = '3';
+  try {
+    // Le module lit FILE_MAX au chargement : on verifie ici l'erreur elle-meme, qui est
+    // ce que src/surveillance.js traduit en 503.
+    const e = new F.Surcharge();
+    assert.strictEqual(e.statusCode, 503);
+    assert.strictEqual(e.surcharge, true);
+    assert.match(e.message, /trop de monde/);
+  } finally { if (avant === undefined) delete process.env.ARGON2_FILE_MAX; else process.env.ARGON2_FILE_MAX = avant; }
+});
+
+test('une saturation du pool devient un 503 avec Retry-After, pas une 500', async () => {
+  const a = await build();
+  a.get('/pool-sature-exprès', async () => { throw new Error('Connection terminated due to connection timeout'); });
+  a.get('/file-pleine-exprès', async () => { const F = await import('../src/fileArgon2.js'); throw new F.Surcharge(); });
+  await a.ready();
+  try {
+    for (const url of ['/pool-sature-exprès', '/file-pleine-exprès']) {
+      const r = await a.inject({ method: 'GET', url });
+      assert.strictEqual(r.statusCode, 503, url);
+      assert.strictEqual(r.headers['retry-after'], '2', url + ' : le client doit savoir quand revenir');
+      const j = JSON.parse(r.body);
+      assert.strictEqual(j.error, 'unavailable');
+      assert.ok(j.id, 'un identifiant pour retrouver la ligne du journal');
+      assert.ok(!/Connection terminated/i.test(r.body), 'l\'interieur ne sort pas davantage qu\'avec une 500');
+    }
+  } finally { await a.close(); }
+});
+
+test('estSurcharge reconnait les pannes passageres, et seulement elles', () => {
+  assert.ok(S.estSurcharge({ surcharge: true }));
+  assert.ok(S.estSurcharge(new Error('Connection terminated due to connection timeout')));
+  assert.ok(S.estSurcharge(new Error('timeout exceeded when trying to connect')));
+  assert.ok(!S.estSurcharge(new Error('relation "users" does not exist')), 'une vraie panne reste une 500');
+  assert.ok(!S.estSurcharge(null));
+});
+
+test('les 503 sont comptes a part, et la file est lisible dans les metriques', () => {
+  S.raz();
+  S.noter('/auth/signup', 'POST', 503, 12);
+  S.noter('/auth/signup', 'POST', 500, 5000);
+  const e = S.etat();
+  assert.strictEqual(e.c503, 1);
+  assert.strictEqual(e.c5xx, 2, 'un 503 reste une 5xx');
+  const m = S.metriques();
+  assert.match(m, /aba_surcharges_total 1/);
+  assert.match(m, /aba_argon2\{etat="max"\} \d+/);
+  assert.match(m, /aba_argon2\{etat="attente"\} \d+/);
 });

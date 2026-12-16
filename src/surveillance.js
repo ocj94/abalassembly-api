@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { redis } from './redis.js';
+import { etatFile } from './fileArgon2.js';
 
 /* Surveillance technique (16/12/2026).
 
@@ -26,7 +27,7 @@ const DEBUT = Date.now();
 export const BORNES = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 
 const c = {
-  requetes: 0, c2xx: 0, c3xx: 0, c4xx: 0, c429: 0, c5xx: 0,
+  requetes: 0, c2xx: 0, c3xx: 0, c4xx: 0, c429: 0, c5xx: 0, c503: 0,
   sommeMs: 0, seaux: BORNES.map(() => 0), depassements: 0
 };
 const routes = new Map();   // 'POST /auth/signup' -> { n, dernier }
@@ -40,7 +41,7 @@ export function etat() {
 }
 
 export function raz() {
-  c.requetes = c.c2xx = c.c3xx = c.c4xx = c.c429 = c.c5xx = c.sommeMs = c.depassements = 0;
+  c.requetes = c.c2xx = c.c3xx = c.c4xx = c.c429 = c.c5xx = c.c503 = c.sommeMs = c.depassements = 0;
   c.seaux = BORNES.map(() => 0);
   routes.clear(); envois.clear();
 }
@@ -50,7 +51,8 @@ export function raz() {
    de métrique, et le collecteur exploserait (cardinalité). */
 export function noter(route, methode, code, ms) {
   c.requetes++;
-  if (code >= 500) c.c5xx++;
+  if (code === 503) { c.c503++; c.c5xx++; }
+  else if (code >= 500) c.c5xx++;
   else if (code === 429) { c.c429++; c.c4xx++; }
   else if (code >= 400) c.c4xx++;
   else if (code >= 300) c.c3xx++;
@@ -113,6 +115,18 @@ export async function pret() {
   return r;
 }
 
+/* Deux causes, une même réalité : on est débordé une seconde, et rien n'est cassé.
+   - `surcharge` : notre propre file devant argon2 a refusé d'allonger (src/fileArgon2.js) ;
+   - le pool PostgreSQL n'a pas rendu de connexion dans le délai imparti — le message vient
+     de `pg`, qui n'attache ni code ni classe à cette erreur-là : il faut le lire. */
+export const RETRY_APRES_S = Number(process.env.RETRY_APRES_S) || 2;
+export function estSurcharge(err) {
+  if (!err) return false;
+  if (err.surcharge === true) return true;
+  const m = String(err.message || '');
+  return /Connection terminated due to connection timeout|timeout exceeded when trying to connect|Connection terminated unexpectedly/i.test(m);
+}
+
 /* Comparaison à durée constante, comme pour les jetons de confirmation (src/routes/account.js) :
    un « === » renvoie dès le premier caractère faux et laisse deviner le jeton lettre à lettre. */
 export function memeJeton(a, b) {
@@ -141,6 +155,11 @@ export function metriques() {
   m('aba_pool_connexions', 'Pool PostgreSQL : connexions ouvertes, libres, et requetes en attente.', 'gauge', [
     'aba_pool_connexions{etat="total"} ' + p.total, 'aba_pool_connexions{etat="libres"} ' + p.libres,
     'aba_pool_connexions{etat="attente"} ' + p.enAttente, 'aba_pool_connexions{etat="max"} ' + p.max]);
+  const f = etatFile();
+  m('aba_surcharges_total', 'Reponses 503 : surcharge passagere, rien de casse.', 'counter', ['aba_surcharges_total ' + e.c503]);
+  m('aba_argon2', 'File d attente devant argon2 : calculs en cours, en attente, quota, plus longue file vue.', 'gauge', [
+    'aba_argon2{etat="actifs"} ' + f.actifs, 'aba_argon2{etat="attente"} ' + f.enAttente,
+    'aba_argon2{etat="max"} ' + f.max, 'aba_argon2{etat="pointe"} ' + f.pointe]);
   m('aba_echecs_route_total', 'Reponses 5xx, par route.', 'counter',
     e.routes.map(r => 'aba_echecs_route_total{route="' + echappe(r.route) + '"} ' + r.n));
   return l.join('\n') + '\n';
@@ -164,6 +183,21 @@ export function brancher(app) {
      passent telles quelles : ce sont les réponses utiles au client. */
   app.setErrorHandler(async (err, req, reply) => {
     const code = err.statusCode || 500;
+
+    /* Surcharge passagère : la base va bien, c'est nous qui sommes débordés une seconde.
+       Une 500 dirait « le serveur est cassé » et le client abandonnerait ; un 503 avec
+       Retry-After dit « reviens dans deux secondes », ce que navigateurs, sondes et
+       clients HTTP savent respecter. */
+    if (estSurcharge(err)) {
+      const route = (req.routeOptions && req.routeOptions.url) || req.url;
+      req.log.warn({ id: req.id, route, message: err.message }, 'surcharge passagere');
+      await alerter('surcharge', { route, methode: req.method, message: err.message, pool: pool(), file: etatFile() });
+      return reply.code(503).header('retry-after', String(RETRY_APRES_S)).send({
+        error: 'unavailable', retryAfter: RETRY_APRES_S, id: req.id,
+        message: 'trop de monde en même temps : réessayer dans quelques secondes'
+      });
+    }
+
     if (code < 500) return reply.code(code).send({ error: err.error || err.name, message: err.message });
     req.log.error({ err, id: req.id, route: req.routeOptions && req.routeOptions.url }, 'erreur interne');
     await alerter('erreur_interne', {

@@ -147,11 +147,15 @@ for (const scenario of SCENARIOS) {
   // Les compteurs de debit vivent dans Redis et survivent au redemarrage du serveur :
   // sans ce nettoyage, le scenario 'limite' heriterait de l'heure deja consommee par les
   // deux precedents et refuserait tout, ce qui ne prouverait rien.
+  // Un client jetable, et non le client partage de src/redis.js : le fermer coupait la
+  // connexion pour les scenarios suivants (« Connection is closed » au deuxieme tir).
   if (!URL_EXT) {
-    const { redis } = await import('../src/redis.js');
-    const cles = await redis.keys('*rate*');
-    if (cles.length) await redis.del(...cles);
-    await redis.quit();
+    const { default: Redis } = await import('ioredis');
+    const r = new Redis(process.env.REDIS_URL || 'redis://localhost:6379', { maxRetriesPerRequest: 3 });
+    try {
+      const cles = await r.keys('*rate*');
+      if (cles.length) await r.del(...cles);
+    } finally { r.disconnect(); }
   }
 
   let srv = null, base = URL_EXT;
